@@ -5,16 +5,18 @@
   const U = MA.util, { clamp, lerp, rand, text, roundRect, circle, ellipse } = U;
   const G = 9.8, WIND_K = 0.6, V_MIN = 12, V_MAX = 40, MARGIN = 8;
   const BEST_KEY = 'motionArena.archery.best';
+  // 멀리 있는 걸 맞히면 거리 보너스: 25m 넘어서 10m마다 +1점 (45m +2, 75m +5, 112m +8)
+  const distBonus = (x) => Math.max(0, Math.floor((x - 25) / 10));
   const STAGES = [
-    { name: '연습 과녁', arrows: 6, goal: 20, wind: 1.5, hill: 0, guide: 0.9, sky: ['#7cc4ff', '#dff1ff'],
+    { name: '연습 과녁', arrows: 6, goal: 16, wind: 1.5, hill: 0, guide: 0.9, sky: ['#7cc4ff', '#dff1ff'],
       items: [{ t: 'board', x: 30 }, { t: 'board', x: 45 }] },
-    { name: '멀리 있는 과녁', arrows: 6, goal: 26, wind: 3, hill: 2, guide: 0.7, sky: ['#5aa9ff', '#cfeaff'],
+    { name: '멀리 있는 과녁', arrows: 6, goal: 24, wind: 3, hill: 2, guide: 0.7, sky: ['#5aa9ff', '#cfeaff'],
       items: [{ t: 'board', x: 35 }, { t: 'board', x: 55 }, { t: 'board', x: 75 }] },
     { name: '풍선과 슬라임 병사', arrows: 7, goal: 30, wind: 4.5, hill: 4, guide: 0.5, sky: ['#f7a76c', '#ffe2b8'],
       items: [{ t: 'board', x: 48 }, { t: 'balloon', x: 62, y: 9 }, { t: 'slime', x: 78 }] },
-    { name: '언덕 위 적군', arrows: 7, goal: 34, wind: 6, hill: 7, guide: 0.35, sky: ['#8a7fd6', '#f2c6e0'],
+    { name: '언덕 위 적군', arrows: 7, goal: 36, wind: 6, hill: 7, guide: 0.35, sky: ['#8a7fd6', '#f2c6e0'],
       items: [{ t: 'slime', x: 60 }, { t: 'balloon', x: 72, y: 13 }, { t: 'slime', x: 86 }, { t: 'board', x: 100 }] },
-    { name: '움직이는 적군', arrows: 8, goal: 38, wind: 7.5, hill: 8, guide: 0.25, sky: ['#2b3a67', '#7b6fb0'],
+    { name: '움직이는 적군', arrows: 8, goal: 44, wind: 7.5, hill: 8, guide: 0.25, sky: ['#2b3a67', '#7b6fb0'],
       items: [{ t: 'balloon', x: 55, y: 11 }, { t: 'slime', x: 70, move: 7 }, { t: 'balloon', x: 88, y: 15 }, { t: 'slime', x: 98, move: 9 }, { t: 'board', x: 112 }] },
   ];
 
@@ -211,22 +213,25 @@
             if (it.t === 'board') {
               const dd = Math.hypot(a.x - c.x, a.y - c.y);
               if (dd < it.R) {
-                const r = dd / it.R, pts = r < 0.25 ? 10 : r < 0.5 ? 8 : r < 0.75 ? 6 : 4;
-                MA.audio.point(); MA.fx.burst(v.sx(a.x), v.sy(a.y), '#ffd166', pts === 10 ? 24 : 10, 300, 6, true);
-                if (pts === 10) E.addShake(8);
-                return endShot(pts, pts === 10 ? '정중앙! 10점' : `${pts}점!`, '#ffd166', true);
+                const r = dd / it.R, ring = r < 0.25 ? 10 : r < 0.5 ? 8 : r < 0.75 ? 6 : 4, bon = distBonus(c.x);
+                MA.audio.point(); MA.fx.burst(v.sx(a.x), v.sy(a.y), '#ffd166', ring === 10 ? 24 : 10, 300, 6, true);
+                if (ring === 10) E.addShake(8);
+                const head = ring === 10 ? '정중앙! ' : '';
+                return endShot(ring + bon, bon ? `${head}${ring}+거리${bon} = ${ring + bon}점` : `${head}${ring}점!`, '#ffd166', true);
               }
             } else if (it.t === 'slime') {
               const ex = (a.x - c.x) / (it.w / 2), ey = (a.y - c.y) / (it.h / 2);
               if (ex * ex + ey * ey < 1) {
                 it.alive = false; MA.audio.punch(); E.addShake(10);
                 MA.fx.burst(v.sx(c.x), v.sy(c.y), '#5cc95c', 26, 380, 8);
-                return endShot(10, '적군 물리침! +10', '#7df9c1', false);
+                const bon = distBonus(c.x);
+                return endShot(10 + bon, `적군 물리침! +${10 + bon}`, '#7df9c1', false);
               }
             } else if (Math.hypot(a.x - c.x, a.y - c.y) < it.r) {
               it.alive = false; MA.audio.smash();
               MA.fx.burst(v.sx(c.x), v.sy(c.y), '#ff4d6d', 22, 360, 7, true);
-              return endShot(15, '풍선 펑! +15', '#ff8fab', false);
+              const bon = distBonus(c.x);
+              return endShot(15 + bon, `풍선 펑! +${15 + bon}`, '#ff8fab', false);
             }
           }
           if (a.y <= ground(a.x)) { a.y = ground(a.x); MA.audio.bounce(); return endShot(0, '빗나감', '#e6ecff', true); }
@@ -397,6 +402,12 @@
             if (it.t === 'board') drawBoard(g, v.sx(c.x), v.sy(c.y), it.R * v.ppm, v.sy(ground(c.x - it.R * 0.7)), v.sy(ground(c.x + it.R * 0.7)));
             else if (it.t === 'slime') drawSlime(g, v.sx(c.x), v.sy(ground(c.x)), it.w * v.ppm, it.h * v.ppm, t, it.ph);
             else drawBalloon(g, v.sx(c.x), v.sy(c.y), it.r * v.ppm, t, it.ph);
+            // 거리 보너스 표시
+            const bon = distBonus(c.x);
+            if (bon > 0) {
+              const top = it.t === 'board' ? c.y + it.R : it.t === 'slime' ? ground(c.x) + it.h * 1.2 : c.y + it.r * 1.1;
+              text(g, `+${bon}`, v.sx(c.x), v.sy(top) - 14, Math.max(14, Math.min(22, v.ppm * 1.8)), '#ffd166', { stroke: '#1b2140', strokeWidth: 4 });
+            }
           }
           for (const s of st.stuck) drawArrowShape(g, v.sx(s.x), v.sy(s.y), -s.ang, v.hgt * 0.3);
           // 지난번 화살 길 (점선)
