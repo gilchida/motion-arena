@@ -51,7 +51,8 @@ MA.engine = (() => {
   function drawSystem(g) {
     const S = MA.input.state;
     if (E.showPreview && E.scene && E.scene.preview !== false) {
-      const w = Math.min(176, E.W * 0.22), h = w * 0.75;
+      const k = E.scene.previewScale || 1;   // 게임마다 미리보기 크기를 키울 수 있어요
+      const w = Math.min(176 * k, E.W * 0.22 * k, (E.H * 0.4) / 0.75), h = w * 0.75;
       MA.input.drawPreview(g, E.W - w - 16, E.H - h - 16, w, h);
     }
     if (S.status) {

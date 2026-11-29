@@ -93,6 +93,7 @@
   // ───── 게임 공통 틀: 카운트다운, 메뉴 버튼, 결과 화면 ─────
   function GameScene(game) {
     return {
+      previewScale: game.previewScale || 1,
       enter() {
         this.inst = game.create(E);
         this.count = 3;
