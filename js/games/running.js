@@ -3,7 +3,8 @@
 // 카메라가 없으면: F/J 키 번갈아(또는 스페이스 연타) = 달리기, ←/→ = 옆으로 피하기
 (() => {
   const U = MA.util, { clamp, lerp, rand, text, roundRect, circle, ellipse } = U;
-  const MAX_V = 3.25;         // 최고 속도 m/s (약 12 km/h)
+  const MAX_V = 6.5;          // 실제 움직이는 최고 속도 m/s
+  const SHOW = 0.5;           // 화면에 보여 주는 숫자(속도·거리)는 절반으로 (최고 약 12 km/h)
   const STAGE_M = 200;        // 한 단계(계절) 길이(m)
   const STAGES = 4;
   const FAR = 110;            // 보이는 가장 먼 거리(m)
@@ -305,7 +306,7 @@
 
       // 화면 시점 (실루엣과 장애물이 같은 카메라를 써요)
       const view = () => {
-        const H = E.H, bob = Math.sin(st.phase * 2) * Math.min(1, st.v / 2) * H * 0.006;
+        const H = E.H, bob = Math.sin(st.phase * 2) * Math.min(1, st.v / 3) * H * 0.006;
         return { hz: H * 0.4 + bob, D: H * 0.85, camLat: st.lat * 0.55 };
       };
 
@@ -319,14 +320,14 @@
           if (st.stumble > 0) st.stumble -= dt;
           if (st.hitFlash > 0) st.hitFlash -= dt;
           let tv = running ? MAX_V * Math.pow(st.power, 0.8) : 0;
-          if (st.stumble > 0) tv = Math.min(tv, 0.6);
-          st.v = tv > st.v ? Math.min(tv, st.v + 2.5 * dt) : Math.max(tv, st.v - 2 * dt);
+          if (st.stumble > 0) tv = Math.min(tv, 1.2);
+          st.v = tv > st.v ? Math.min(tv, st.v + 4 * dt) : Math.max(tv, st.v - 2.5 * dt);
           const prevD = st.d;
           st.d += st.v * dt;
           st.best = Math.max(st.best, st.v);
           const before = st.phase;
-          st.phase += dt * (st.v * 2.6 + (st.v > 0.2 ? 3 : 0));
-          if (Math.floor(before / Math.PI) !== Math.floor(st.phase / Math.PI) && st.v > 0.6) MA.audio.tick();
+          st.phase += dt * (st.v * 1.6 + (st.v > 0.2 ? 3 : 0));
+          if (Math.floor(before / Math.PI) !== Math.floor(st.phase / Math.PI) && st.v > 0.8) MA.audio.tick();
           st.lazyT = running && st.power < 0.12 ? st.lazyT + dt : 0;
 
           const { D, hz, camLat } = view();
@@ -342,7 +343,7 @@
                 MA.audio.hurt(); E.addShake(18);
                 MA.fx.pop(meX, meY - H * 0.55, '쿵!', '#ff6b6b', 52);
                 if (st.hearts <= 0) {
-                  this.result = { win: false, title: '다음엔 더 멀리!', sub: `${st.stage}단계 · 점수 ${score()} · 동전 ${st.coins}개 · ${(st.d / 1000).toFixed(2)}km` };
+                  this.result = { win: false, title: '다음엔 더 멀리!', sub: `${st.stage}단계 · 점수 ${score()} · 동전 ${st.coins}개 · ${(st.d * SHOW / 1000).toFixed(2)}km` };
                   MA.audio.fail();
                 }
               } else st.dodged++;
@@ -379,8 +380,8 @@
           const season = seasonAt(st.d), cx = W / 2, cy = hz, sp = st.v / MAX_V;
           for (const p of st.parts) {
             const fall = season === 3 ? 70 : season === 1 ? 0 : 55;
-            p.x += ((p.x - cx) * sp * 0.9 + Math.sin(st.t * 2 + p.sway) * 25) * dt;
-            p.y += (fall * p.s + (p.y - cy) * sp * 0.9) * dt;
+            p.x += ((p.x - cx) * sp * 1.4 + Math.sin(st.t * 2 + p.sway) * 25) * dt;
+            p.y += (fall * p.s + (p.y - cy) * sp * 1.4) * dt;
             p.rot += p.spin * dt;
             if (p.y > H + 30 || p.x < -40 || p.x > W + 40) {
               Object.assign(p, spawnPart(false));
@@ -392,7 +393,7 @@
         draw(g) {
           const { W, H } = E, t = E.time;
           const { hz, D, camLat } = view();
-          const curve = Math.sin(st.d / 90) * 0.0026 + Math.sin(st.d / 37) * 0.001;
+          const curve = Math.sin(st.d / 140) * 0.0026 + Math.sin(st.d / 57) * 0.001;
           const xOff = (z) => curve * z * z;
           const toX = (z, lat) => W / 2 + (xOff(z) + lat - camLat) * (D / z);
 
@@ -519,14 +520,14 @@
           const u = clamp(Math.min(W / 1150, H / 650), 0.55, 1.2), Wv = W / u;
           g.save(); g.scale(u, u);
           // ── 왼쪽 정보판: 속도·거리·시간
-          const kmh = st.v * 3.6, sp = st.v / MAX_V;
+          const kmh = st.v * 3.6 * SHOW, sp = st.v / MAX_V;
           const pw = Math.min(240, Wv * 0.3), ph = 146, px = 16, py = 80;
           roundRect(g, px, py, pw, ph, 18); g.fillStyle = 'rgba(27,33,64,0.7)'; g.fill();
           text(g, kmh.toFixed(1), px + pw * 0.42, py + 50, 54, '#ffd166');
           text(g, 'km/h', px + pw * 0.83, py + 60, 20, '#fff');
-          text(g, `거리 ${(st.d / 1000).toFixed(2)} km`, px + pw / 2, py + 98, 21, '#fff');
+          text(g, `거리 ${(st.d * SHOW / 1000).toFixed(2)} km`, px + pw / 2, py + 98, 21, '#fff');
           const mm = Math.floor(st.t / 60), ss = Math.floor(st.t % 60);
-          text(g, `시간 ${mm}:${String(ss).padStart(2, '0')}  ·  최고 ${(st.best * 3.6).toFixed(1)}`, px + pw / 2, py + 128, 16, '#c9d4f0');
+          text(g, `시간 ${mm}:${String(ss).padStart(2, '0')}  ·  최고 ${(st.best * 3.6 * SHOW).toFixed(1)}`, px + pw / 2, py + 128, 16, '#c9d4f0');
           const bw = pw - 24;
           roundRect(g, px + 12, py + ph + 8, bw, 12, 6); g.fillStyle = 'rgba(27,33,64,0.6)'; g.fill();
           if (sp > 0.02) {
@@ -537,7 +538,7 @@
 
           // ── 가운데 위: 단계 & 남은 거리
           const left = Math.max(0, st.stage * STAGE_M - st.d);
-          const tag = `${st.stage}단계 ${SEASONS[st.stage - 1].icon} ${SEASONS[st.stage - 1].name}  ·  남은 거리 ${Math.ceil(left)}m`;
+          const tag = `${st.stage}단계 ${SEASONS[st.stage - 1].icon} ${SEASONS[st.stage - 1].name}  ·  남은 거리 ${Math.ceil(left * SHOW)}m`;
           g.font = U.font(22);
           const tw = g.measureText(tag).width + 36;
           roundRect(g, Wv / 2 - tw / 2, 16, tw, 44, 22); g.fillStyle = 'rgba(27,33,64,0.7)'; g.fill();
