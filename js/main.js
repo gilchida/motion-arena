@@ -54,7 +54,7 @@
       this.cards = E.games.map((game) => new HoverButton({
         label: game.title, sub: game.desc, color: game.color, size: 46, dwell: 1.2,
         icon: (g, x, y, s) => game.drawIcon(g, x, y, s, this.t),
-        onSelect: () => E.go(GameScene(game)),
+        onSelect: () => openGame(game),
       }));
     },
     layout() {
@@ -88,14 +88,22 @@
     },
     onKey(code) {
       const i = parseInt(code.replace('Digit', ''), 10) - 1;
-      if (E.games[i]) E.go(GameScene(E.games[i]));
+      if (E.games[i]) openGame(E.games[i]);
     },
   };
+
+  // 따로 된 페이지 게임(link)은 그 페이지로 이동, 나머지는 여기서 실행
+  function openGame(game) {
+    if (game.link) { location.href = game.link; return; }
+    E.go(GameScene(game));
+  }
 
   // ───── 게임 공통 틀: 카운트다운, 메뉴 버튼, 결과 화면 ─────
   function GameScene(game) {
     return {
-      previewScale: game.previewScale || 1,
+      // 휴대폰(터치)에서는 게임마다 미리보기 크기·위치를 따로 정할 수 있어요
+      previewScale: (E.touch && game.previewScaleTouch != null ? game.previewScaleTouch : game.previewScale) || 1,
+      previewPos: (E.touch && game.previewPosTouch) || game.previewPos || 'corner',
       exit() { if (this.inst && this.inst.exit) this.inst.exit(); },
       enter() {
         this.inst = game.create(E);

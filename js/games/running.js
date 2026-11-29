@@ -231,6 +231,7 @@
     howTo: '팔을 앞뒤로 흔들면 달려요! 몸을 옆으로 옮겨 장애물을 피해요',
     color: '#ffb703',
     previewScale: 2,
+    previewScaleTouch: 2 / 3,   // 휴대폰에서는 1/3 크기로
     drawIcon(g, x, y, s, t) {
       const hz = y - s * 0.05;
       g.save();

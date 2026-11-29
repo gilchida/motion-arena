@@ -73,7 +73,9 @@ MA.engine = (() => {
       let w = Math.min(176 * k, E.W * 0.22 * k), h = w / ar;
       const maxH = E.H * (E.H < 500 ? 0.3 : 0.4);   // 휴대폰 가로 화면은 낮아서 조금 더 작게
       if (h > maxH) { h = maxH; w = h * ar; }
-      MA.input.drawPreview(g, E.W - w - 16, E.H - h - 16, w, h);
+      const top = E.scene.previewPos === 'top';   // 'top' = 화면 위 가운데 (아래쪽 과녁을 가리지 않게)
+      E.previewRect = top ? { x: E.W / 2 - w / 2, y: Math.min(56, E.H * 0.14), w, h } : { x: E.W - w - 16, y: E.H - h - 16, w, h };
+      MA.input.drawPreview(g, E.previewRect.x, E.previewRect.y, w, h);
     }
     if (S.status) {
       const { text, roundRect } = MA.util;

@@ -4,6 +4,7 @@
 (() => {
   const U = MA.util, { clamp, lerp, rand, text, roundRect, circle, ellipse } = U;
   const G = 9.8, WIND_K = 0.6, V_MIN = 12, V_MAX = 40, MARGIN = 8;
+  const FLIGHT_SPEED = 2.4;   // 화살이 화면에서 날아가는 빠르기 (궤적은 그대로, 시간만 빨리)
   const BEST_KEY = 'motionArena.archery.best';
   // 멀리 있는 걸 맞히면 거리 보너스: 25m 넘어서 10m마다 +1점 (45m +2, 75m +5, 112m +8)
   const distBonus = (x) => Math.max(0, Math.floor((x - 25) / 10));
@@ -137,6 +138,7 @@
     howTo: '두 주먹으로 활을 잡고, 뒤 손을 당겼다가 쫙 펴면 발사!',
     color: '#5b6fd6',
     previewScale: 1.5,
+    previewPosTouch: 'top',   // 휴대폰: 카메라 화면을 위쪽 가운데로 (과녁을 가리지 않게)
     drawIcon(g, x, y, s, t) {
       drawBoard(g, x + s * 0.2, y - s * 0.05, s * 0.3, y + s * 0.4, y + s * 0.4);
       const k = (Math.sin(t * 2) + 1) / 2;
@@ -203,7 +205,7 @@
         st.phase = 'settle'; st.phaseT = 1.3;
       }
       function stepArrow(dt) {
-        const a = st.arrow, v = view(), n = 6, h = dt / n;
+        const a = st.arrow, v = view(), n = 10, h = (dt * FLIGHT_SPEED) / n;
         for (let i = 0; i < n && st.arrow; i++) {
           a.vx += st.wind * WIND_K * h; a.vy -= G * h;
           a.x += a.vx * h; a.y += a.vy * h; a.t += h;
@@ -236,8 +238,8 @@
           }
           if (a.y <= ground(a.x)) { a.y = ground(a.x); MA.audio.bounce(); return endShot(0, '빗나감', '#e6ecff', true); }
           if (a.x > v.worldMax + 25 || a.x < -MARGIN - 5 || a.t > 12) { MA.audio.bounce(); return endShot(0, '멀리 날아갔어요', '#e6ecff', false); }
+          if (i % 3 === 0) { a.trail.push({ x: a.x, y: a.y }); if (a.trail.length > 600) a.trail.shift(); }
         }
-        if (st.arrow) { a.trail.push({ x: a.x, y: a.y }); if (a.trail.length > 400) a.trail.shift(); }
       }
 
       // 조준: 카메라(두 주먹) / 끌어당기기 / 키보드
@@ -252,21 +254,24 @@
             const pw = clamp((dist - m * 0.12) / (m * 0.5), 0, 1);
             const ang = clamp((Math.atan2(-dy, Math.max(1, dx)) * 180) / Math.PI, -5, 85);
             if (!st.drawing) {
-              if (back.open !== true && front.open !== true) { st.drawing = true; st.openCount = 0; st.hist = []; MA.audio.tick(); }
+              // 두 손 모두 '주먹'으로 확실히 보일 때(0.25초)만 활을 잡아요. 모르는 상태(null)는 안 쳐요
+              st.armT = back.open === false && front.open === false ? (st.armT || 0) + dt : 0;
+              if (st.armT > 0.25) { st.drawing = true; st.openT = 0; st.maxP = 0; st.hist = []; st.armT = 0; MA.audio.tick(); }
             } else {
               const k = 1 - Math.pow(0.002, dt);
               st.power = lerp(st.power, pw, k); st.angle = lerp(st.angle, ang, k);
               st.hist.push({ t: st.t, p: st.power, a: st.angle });
               while (st.hist.length && st.t - st.hist[0].t > 0.6) st.hist.shift();
-              st.openCount = back.open === true ? st.openCount + 1 : 0;
-              if (st.openCount >= 2) {
-                // 손을 펴는 순간 손이 흔들리니, 조금 전(0.15초) 조준값으로 쏴요
-                const old = st.hist.find((h) => h.t >= st.t - 0.15) || st.hist[0];
-                if (old && old.p >= 0.06) return fire(old.p, old.a);
-                st.drawing = false;
+              st.maxP = Math.max(st.maxP, st.power);
+              st.openT = back.open === true ? st.openT + dt : 0;
+              if (st.openT >= 0.1) {
+                // 손을 펴는 동안 손이 흔들리니, 펴기 시작하기 조금 전 조준값으로 쏴요
+                const old = st.hist.find((h) => h.t >= st.t - st.openT - 0.12) || st.hist[0];
+                if (old && st.maxP >= 0.2 && old.p >= 0.15) return fire(old.p, old.a);
+                st.drawing = false; st.openT = 0;   // 덜 당기고 손을 폈으면 발사하지 않고 다시 잡기
               }
             }
-          } else if (st.drawing) { st.lostT += dt; if (st.lostT > 0.6) st.drawing = false; }
+          } else { st.armT = 0; if (st.drawing) { st.lostT += dt; if (st.lostT > 0.6) st.drawing = false; } }
         }
         // 끌어당기기 (마우스·터치)
         if (ptr.down) {
@@ -526,17 +531,19 @@
               else tip = '손을 쫙 펴면 발사! ✋';
             } else tip = E.touch ? '화면을 뒤로 끌었다가 놓으면 발사!' : '화면을 뒤로 끌었다 놓으면 발사 · ↑↓ 각도, 스페이스 꾹→떼기';
           }
-          if (tip) text(g, tip, W / 2, H * 0.2, Math.min(W * 0.04, 34, (W * 0.9) / (tip.length * 0.95)), '#fff', { stroke: '#1b2140', strokeWidth: 8 });
+          const topPrev = E.scene && E.scene.previewPos === 'top' && E.showPreview && E.previewRect;
+          const tipY = topPrev ? H * 0.94 : H * 0.2;
+          if (tip) text(g, tip, W / 2, tipY, Math.min(W * 0.04, 34, (W * 0.9) / (tip.length * 0.95)), '#fff', { stroke: '#1b2140', strokeWidth: 8 });
           if (st.phase === 'intro') {
-            text(g, `${st.stage + 1}단계 · ${D.name}`, W / 2, H * 0.36, Math.min(W * 0.08, 70), '#ffd166', { stroke: '#1b2140', strokeWidth: 12 });
-            text(g, `화살 ${D.arrows}개로 ${D.goal}점 넘기기!  바람 최대 ${D.wind}`, W / 2, H * 0.47, Math.min(W * 0.035, 32), '#fff', { stroke: '#1b2140', strokeWidth: 7 });
+            text(g, `${st.stage + 1}단계 · ${D.name}`, W / 2, topPrev ? H * 0.55 : H * 0.36, Math.min(W * 0.08, 70), '#ffd166', { stroke: '#1b2140', strokeWidth: 12 });
+            text(g, `화살 ${D.arrows}개로 ${D.goal}점 넘기기!  바람 최대 ${D.wind}`, W / 2, topPrev ? H * 0.66 : H * 0.47, Math.min(W * 0.035, 32), '#fff', { stroke: '#1b2140', strokeWidth: 7 });
           }
           if (st.phase === 'stageEnd') {
             g.fillStyle = 'rgba(10,16,40,0.45)'; g.fillRect(0, 0, W, H);
             const sc = st.scores[st.stage];
-            text(g, st.passed ? `${st.stage + 1}단계 통과!` : '아쉬워요!', W / 2, H * 0.36, Math.min(W * 0.09, 80), st.passed ? '#7df9c1' : '#ff8fab', { stroke: '#1b2140', strokeWidth: 12 });
-            text(g, `이번 단계 ${sc}점 / 목표 ${D.goal}점`, W / 2, H * 0.48, Math.min(W * 0.045, 38), '#fff', { stroke: '#1b2140', strokeWidth: 7 });
-            if (st.passed && st.stage < STAGES.length - 1) text(g, `다음: ${st.stage + 2}단계 ${STAGES[st.stage + 1].name}`, W / 2, H * 0.57, Math.min(W * 0.035, 28), '#ffd166', { stroke: '#1b2140', strokeWidth: 6 });
+            text(g, st.passed ? `${st.stage + 1}단계 통과!` : '아쉬워요!', W / 2, topPrev ? H * 0.52 : H * 0.36, Math.min(W * 0.09, 80), st.passed ? '#7df9c1' : '#ff8fab', { stroke: '#1b2140', strokeWidth: 12 });
+            text(g, `이번 단계 ${sc}점 / 목표 ${D.goal}점`, W / 2, topPrev ? H * 0.64 : H * 0.48, Math.min(W * 0.045, 38), '#fff', { stroke: '#1b2140', strokeWidth: 7 });
+            if (st.passed && st.stage < STAGES.length - 1) text(g, `다음: ${st.stage + 2}단계 ${STAGES[st.stage + 1].name}`, W / 2, topPrev ? H * 0.74 : H * 0.57, Math.min(W * 0.035, 28), '#ffd166', { stroke: '#1b2140', strokeWidth: 6 });
           }
         },
       };

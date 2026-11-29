@@ -55,7 +55,8 @@ MA.ui = (() => {
         ty = this.y + this.h * 0.72;
       }
       if (this.sub) {
-        text(g, this.label, cx, ty - this.size * 0.3, this.size, '#fff', { stroke: 'rgba(0,0,0,0.35)', strokeWidth: 5 });
+        const ls = Math.min(this.size, (this.w * 0.92) / (this.label.length * 0.95));
+        text(g, this.label, cx, ty - this.size * 0.3, ls, '#fff', { stroke: 'rgba(0,0,0,0.35)', strokeWidth: 5 });
         text(g, this.sub, cx, ty + this.size * 0.75, Math.min(this.size * 0.5, (this.w * 0.92) / (this.sub.length * 0.95)), 'rgba(255,255,255,0.92)');
       } else {
         text(g, this.label, cx, ty, this.size, '#fff', { stroke: 'rgba(0,0,0,0.35)', strokeWidth: 5 });
