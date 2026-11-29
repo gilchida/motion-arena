@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>무브 아레나</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jua&display=swap">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<!-- 코어(뼈대) -->
+<script src="js/core/util.js"></script>
+<script src="js/core/fx.js"></script>
+<script src="js/core/audio.js"></script>
+<script src="js/core/input.js"></script>
+<script src="js/core/ui.js"></script>
+<script src="js/core/engine.js"></script>
+
+<!-- 게임들: 새 게임은 js/games/ 에 파일 하나 추가하고 여기 한 줄 추가 -->
+<script src="js/games/pingpong.js"></script>
+<script src="js/games/boxing.js"></script>
+<script src="js/games/running.js"></script>
+
+<script src="js/main.js"></script>
+</body>
+</html>
