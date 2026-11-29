@@ -3,7 +3,9 @@
 // 카메라가 없으면: 화면을 끌어당겼다 놓기(새총처럼), 또는 ↑↓ 각도 + 스페이스 꾹 눌렀다 떼기.
 (() => {
   const U = MA.util, { clamp, lerp, rand, text, roundRect, circle, ellipse } = U;
-  const G = 9.8, WIND_K = 0.6, V_MIN = 12, V_MAX = 40, MARGIN = 8;
+  const G = 9.8, WIND_K = 0.6, V_MIN = 12, V_MAX = 36, MARGIN = 8;
+  // 힘 → 화살 속도. 날아가는 거리는 속도의 제곱에 비례해서, 제곱을 고르게 나눠야 힘과 거리가 비례해요
+  const speedOf = (p) => Math.sqrt(lerp(V_MIN * V_MIN, V_MAX * V_MAX, clamp(p, 0, 1)));
   const FLIGHT_SPEED = 2.4;   // 화살이 화면에서 날아가는 빠르기 (궤적은 그대로, 시간만 빨리)
   const BEST_KEY = 'motionArena.archery.best';
   // 멀리 있는 걸 맞히면 거리 보너스: 25m 넘어서 10m마다 +1점 (45m +2, 75m +5, 112m +8)
@@ -188,7 +190,7 @@
       startStage(0);
 
       function fire(power, angle) {
-        const v = view(), a = (angle * Math.PI) / 180, sp = lerp(V_MIN, V_MAX, power);
+        const v = view(), a = (angle * Math.PI) / 180, sp = speedOf(power);
         // 활 위치(화면)를 세계 좌표로 바꿔서 거기서 쏴요
         const bowX = v.sx(0) + Math.cos(a) * v.hgt * 0.34 + v.hgt * 0.03, bowY = v.sy(0) - v.hgt * 0.6 - Math.sin(a) * v.hgt * 0.34;
         st.arrow = { x: bowX / v.ppm - MARGIN, y: (v.gy - bowY) / v.ppm, vx: sp * Math.cos(a), vy: sp * Math.sin(a), trail: [], t: 0 };
@@ -251,12 +253,18 @@
             st.lostT = 0;
             const front = A.x > B.x ? A : B, back = front === A ? B : A;
             const dx = front.x - back.x, dy = front.y - back.y, dist = Math.hypot(dx, dy);
-            const pw = clamp((dist - m * 0.12) / (m * 0.5), 0, 1);
+            // 힘 = 두 손 사이 거리 ÷ 어깨너비. 어깨너비 0.4배 이하면 0, 2.2배(팔을 쭉 펴고 끝까지 당김)면 최대
+            const sw = S.shoulderW || m * 0.25;
+            const pw = clamp((dist / sw - 0.4) / 1.8, 0, 1);
             const ang = clamp((Math.atan2(-dy, Math.max(1, dx)) * 180) / Math.PI, -5, 85);
             if (!st.drawing) {
               // 두 손 모두 '주먹'으로 확실히 보일 때(0.25초)만 활을 잡아요. 모르는 상태(null)는 안 쳐요
               st.armT = back.open === false && front.open === false ? (st.armT || 0) + dt : 0;
-              if (st.armT > 0.25) { st.drawing = true; st.openT = 0; st.maxP = 0; st.hist = []; st.armT = 0; MA.audio.tick(); }
+              if (st.armT > 0.25) {
+                // 잡는 순간의 손 위치에서 시작 (지난번 힘이 남아 있지 않게)
+                st.drawing = true; st.openT = 0; st.maxP = 0; st.hist = []; st.armT = 0;
+                st.power = pw; st.angle = ang; MA.audio.tick();
+              }
             } else {
               const k = 1 - Math.pow(0.002, dt);
               st.power = lerp(st.power, pw, k); st.angle = lerp(st.angle, ang, k);
@@ -267,7 +275,7 @@
               if (st.openT >= 0.1) {
                 // 손을 펴는 동안 손이 흔들리니, 펴기 시작하기 조금 전 조준값으로 쏴요
                 const old = st.hist.find((h) => h.t >= st.t - st.openT - 0.12) || st.hist[0];
-                if (old && st.maxP >= 0.2 && old.p >= 0.15) return fire(old.p, old.a);
+                if (old && st.maxP >= 0.12 && old.p >= 0.08) return fire(old.p, old.a);
                 st.drawing = false; st.openT = 0;   // 덜 당기고 손을 폈으면 발사하지 않고 다시 잡기
               }
             }
@@ -423,7 +431,7 @@
           // 조준 안내선 (처음 조금만, 바람 없이)
           const aiming = st.phase === 'aim';
           if (aiming) {
-            const a = (st.angle * Math.PI) / 180, sp = lerp(V_MIN, V_MAX, st.power);
+            const a = (st.angle * Math.PI) / 180, sp = speedOf(st.power);
             const bx = v.sx(0) + Math.cos(a) * v.hgt * 0.34 + v.hgt * 0.03, by = v.sy(0) - v.hgt * 0.6 - Math.sin(a) * v.hgt * 0.34;
             const x0 = bx / v.ppm - MARGIN, y0 = (v.gy - by) / v.ppm;
             g.fillStyle = '#ffffff';

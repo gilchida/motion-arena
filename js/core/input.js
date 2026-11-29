@@ -204,6 +204,11 @@ MA.input = (() => {
             h.shapeSeen = now;
           }
         }
+        // 어깨너비(화면 px): 몸 크기 기준 자 — 화면·카메라 거리와 상관없이 동작 크기를 재요
+        if ((L[11].visibility ?? 1) > 0.4 && (L[12].visibility ?? 1) > 0.4) {
+          const a = map(L[11]), b = map(L[12]), d = Math.hypot(a.x - b.x, a.y - b.y);
+          S.shoulderW = S.shoulderW ? lerp(S.shoulderW, d, 0.2) : d;
+        }
         if (handsWanted && handLm) detectHandShapes(now, L);
         else if (handsWanted && !handsLoading && !handsFailed) loadHands();
         if ((L[0].visibility ?? 1) > 0.4) {
