@@ -95,7 +95,45 @@
   // 따로 된 페이지 게임(link)은 그 페이지로 이동, 나머지는 여기서 실행
   function openGame(game) {
     if (game.link) { location.href = game.link; return; }
-    E.go(GameScene(game));
+    E.go(game.characters ? CharSelectScene(game) : GameScene(game));
+  }
+
+  // ───── 캐릭터 고르기 (game.characters 가 있는 게임) ─────
+  function CharSelectScene(game) {
+    return {
+      enter() {
+        this.t = 0;
+        this.cards = game.characters.map((ch) => new HoverButton({
+          label: ch.name, sub: ch.desc, color: ch.color, size: 40, dwell: 1.2,
+          icon: (g, x, y, s) => ch.drawIcon(g, x, y, s, this.t),
+          onSelect: () => { game.selected = ch.id; E.go(GameScene(game)); },
+        }));
+        this.back = new HoverButton({ label: '◀ 메뉴', color: 'rgba(40,50,90,0.85)', size: 24, dwell: 1.5, onSelect: () => E.go(MenuScene) });
+      },
+      update(dt) {
+        this.t += dt;
+        MenuScene.layout.call(this);
+        this.cards.forEach((c) => c.update(dt));
+        this.back.x = 16; this.back.y = 16; this.back.w = 132; this.back.h = 52;
+        this.back.update(dt);
+      },
+      draw(g) {
+        const { W, H } = E;
+        drawBackdrop(g, this.t);
+        text(g, '캐릭터를 골라요', W / 2, H * 0.1, Math.min(W * 0.06, 54), '#fff', { stroke: '#1b2140', strokeWidth: 10 });
+        text(g, '손바닥을 카드 위에 1초 동안 올려 두면 골라져요', W / 2, H * 0.18, Math.min(W * 0.035, 26), '#ffe8a3');
+        this.cards.forEach((c) => c.draw(g));
+        this.back.draw(g);
+        const S = MA.input.state;
+        drawHandCursor(g, S.hands.left, '#ffb703');
+        drawHandCursor(g, S.hands.right, '#fb8500');
+      },
+      onKey(code) {
+        if (code === 'Escape') return E.go(MenuScene);
+        const i = parseInt(code.replace('Digit', ''), 10) - 1;
+        if (game.characters[i]) { game.selected = game.characters[i].id; E.go(GameScene(game)); }
+      },
+    };
   }
 
   // ───── 게임 공통 틀: 카운트다운, 메뉴 버튼, 결과 화면 ─────

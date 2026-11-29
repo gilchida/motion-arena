@@ -162,69 +162,206 @@
     if (w > 0.5) text(g, '★', x, cy + r * 0.04, r * 0.9, '#e0a800');
   }
 
-  // ───── 내 실루엣 (뒤에서 본 모습) ─────
+  // ───── 내 캐릭터 (뒤에서 본 모습) ─────
+  // 캐릭터마다 같은 자세 정보(K)를 받아 그려요. 팔·머리는 카메라 자세를 따라 움직여요.
+  const CHARACTERS = [
+    { id: 'shadow', name: '내 그림자', desc: '내 몸 모양 그대로', color: '#5b6fd6' },
+    { id: 'cat', name: '통통 고양이', desc: '꼬리 살랑 줄무늬 고양이', color: '#f4a261' },
+    { id: 'robot', name: '로봇 전사', desc: '등에서 불꽃 슝!', color: '#2a9d8f' },
+  ];
+
+  // 카메라가 없을 때 쓰는 가짜 자세 (팔을 앞뒤로 흔들어요)
+  function fakePose(cx, shY, size, phase, moving) {
+    const sw = Math.sin(phase) * (moving ? 1 : 0.15);
+    const f = {
+      0: [0, -0.15], 7: [-0.07, -0.14], 8: [0.07, -0.14], 11: [-0.13, 0], 12: [0.13, 0],
+      13: [-0.17, 0.15 - sw * 0.05], 14: [0.17, 0.15 + sw * 0.05],
+      15: [-0.15, 0.25 - sw * 0.17], 16: [0.15, 0.25 + sw * 0.17],
+    };
+    return (i) => ({ x: cx + f[i][0] * size, y: shY + f[i][1] * size, ok: true });
+  }
+
+  function buildK(c, cx, footY, size, phase, moving, P) {
+    const shY = footY - size * 0.8, swT = size * 0.26, hipY = shY + size * 0.36;
+    P = P || fakePose(cx, shY, size, phase, moving);
+    const limb = (pts, w, col, cap = 'round') => {
+      c.strokeStyle = col; c.lineWidth = w; c.lineCap = cap; c.lineJoin = 'round';
+      c.beginPath(); c.moveTo(pts[0].x, pts[0].y); for (const p of pts.slice(1)) c.lineTo(p.x, p.y); c.stroke();
+    };
+    const arm = (s, e, w) => {
+      const A = P(s), B = P(e), C = P(w);
+      if (B.ok) return C.ok ? [A, B, C] : [A, B];
+      return [A, { x: A.x + (s === 11 ? -1 : 1) * size * 0.03, y: A.y + size * 0.3 }];   // 안 보이면 아래로
+    };
+    const e7 = P(7), e8 = P(8), n0 = P(0);
+    const hc = e7.ok && e8.ok ? { x: (e7.x + e8.x) / 2, y: (e7.y + e8.y) / 2 } : n0;
+    const hr = clamp(Math.hypot(e7.x - e8.x, e7.y - e8.y) * 0.62, swT * 0.3, swT * 0.48);
+    const legLift = (i) => Math.max(0, Math.sin(phase + i * Math.PI)) * size * 0.13 * (moving ? 1 : 0);
+    return { c, P, p11: P(11), p12: P(12), cx, footY, size, shY, swT, hipY, phase, moving, arms: [arm(11, 13, 15), arm(12, 14, 16)], hc, hr, legLift, limb };
+  }
+
+  // 기본: 하얀 테두리의 짙은 그림자
+  function drawShadowChar(K) {
+    const { c, p11, p12, cx, footY, size, swT, hipY, arms, hc, hr, legLift, limb } = K;
+    const shape = (col, grow) => {
+      for (const [i, sx] of [[0, -1], [1, 1]]) {
+        const lift = legLift(i), hx = cx + sx * size * 0.065;
+        limb([{ x: hx, y: hipY }, { x: hx + sx * size * 0.01, y: hipY + size * 0.2 - lift * 0.7 }, { x: hx, y: footY - lift }], size * 0.085 + grow, col);
+      }
+      c.fillStyle = col; c.strokeStyle = col; c.lineWidth = grow * 2 + 1; c.lineJoin = 'round';
+      c.beginPath(); c.moveTo(p11.x, p11.y); c.lineTo(p12.x, p12.y);
+      c.lineTo(cx + swT * 0.42, hipY + size * 0.03); c.lineTo(cx - swT * 0.42, hipY + size * 0.03); c.closePath();
+      c.fill(); if (grow) c.stroke();
+      limb([{ x: (p11.x + p12.x) / 2, y: (p11.y + p12.y) / 2 }, hc], size * 0.08 + grow, col);
+      c.beginPath(); c.arc(hc.x, hc.y, hr + grow, 0, Math.PI * 2); c.fill();
+      for (const a of arms) limb(a, size * 0.075 + grow, col);
+    };
+    shape('#ffffff', size * 0.012);
+    shape('#1b2140', 0);
+  }
+
+  // 통통 고양이: 회색 줄무늬, 빨간 목도리, 살랑이는 꼬리
+  function drawCatChar(K) {
+    const { c, p11, p12, cx, footY, size, shY, swT, hipY, phase, arms, hc, hr, legLift, limb } = K;
+    const fur = '#9aa4b1', stripe = '#6b7685', line = '#4a5260', pink = '#ffb3c6';
+    const ol = Math.max(1.5, size * 0.012);
+    // 꼬리
+    const sway = Math.sin(phase * 0.5) * size * 0.22;
+    const tail = (w, col) => {
+      c.lineCap = 'round'; c.strokeStyle = col; c.lineWidth = w;
+      c.beginPath(); c.moveTo(cx, hipY - size * 0.02); c.quadraticCurveTo(cx + sway * 0.4 + size * 0.15, hipY + size * 0.05, cx + sway, hipY - size * 0.28); c.stroke();
+    };
+    tail(size * 0.075 + ol * 2, line); tail(size * 0.075, fur);
+    U.circle(c, cx + sway, hipY - size * 0.28, size * 0.04, stripe);
+    // 짧은 다리 + 발
+    for (const [i, sx] of [[0, -1], [1, 1]]) {
+      const lift = legLift(i), hx = cx + sx * size * 0.1;
+      limb([{ x: hx, y: hipY }, { x: hx, y: footY - lift - size * 0.03 }], size * 0.12 + ol * 2, line);
+      limb([{ x: hx, y: hipY }, { x: hx, y: footY - lift - size * 0.03 }], size * 0.12, fur);
+      U.ellipse(c, hx, footY - lift - size * 0.02, size * 0.075, size * 0.045, '#eef1f6');
+    }
+    // 통통한 몸 + 등 줄무늬
+    const by = (shY + hipY) / 2 + size * 0.04, rx = swT * 0.78, ry = (hipY - shY) * 0.7;
+    U.ellipse(c, cx, by, rx + ol, ry + ol, line); U.ellipse(c, cx, by, rx, ry, fur);
+    c.save(); c.beginPath(); c.ellipse(cx, by, rx, ry, 0, 0, Math.PI * 2); c.clip();
+    c.strokeStyle = stripe; c.lineWidth = size * 0.035;
+    for (const k of [-0.45, -0.1, 0.25]) { c.beginPath(); c.arc(cx, by + ry * k - ry * 1.2, ry * 1.25, Math.PI * 0.32, Math.PI * 0.68); c.stroke(); }
+    c.restore();
+    // 팔 + 하얀 발
+    for (const a of arms) {
+      limb(a, size * 0.09 + ol * 2, line); limb(a, size * 0.09, fur);
+      const e = a[a.length - 1]; U.circle(c, e.x, e.y, size * 0.055, '#eef1f6');
+    }
+    // 큰 머리 + 귀 + 머리 줄무늬
+    const R = hr * 1.45;
+    for (const s of [-1, 1]) {
+      const ex = hc.x + s * R * 0.62, ey = hc.y - R * 0.55;
+      const tri = (k, col) => {
+        c.fillStyle = col; c.beginPath();
+        c.moveTo(ex - s * R * 0.42 * k, ey + R * 0.25 * k); c.lineTo(ex + s * R * 0.1, ey - R * 0.6 * k); c.lineTo(ex + s * R * 0.34 * k, ey + R * 0.2 * k);
+        c.closePath(); c.fill();
+      };
+      tri(1.08, line); tri(0.92, fur); tri(0.5, pink);
+    }
+    U.circle(c, hc.x, hc.y, R + ol, line); U.circle(c, hc.x, hc.y, R, fur);
+    c.strokeStyle = stripe; c.lineWidth = size * 0.03; c.lineCap = 'round';
+    for (const k of [-0.3, 0, 0.3]) { c.beginPath(); c.moveTo(hc.x + k * R, hc.y - R * 0.9); c.lineTo(hc.x + k * R * 0.8, hc.y - R * 0.45); c.stroke(); }
+    // 빨간 목도리 (끝이 펄럭)
+    const ny = Math.max(p11.y, p12.y) - size * 0.01;
+    U.roundRect(c, cx - swT * 0.55, ny - size * 0.035, swT * 1.1, size * 0.07, size * 0.03); c.fillStyle = '#e63946'; c.fill();
+    const flap = Math.sin(phase * 1.3) * size * 0.04;
+    c.beginPath(); c.moveTo(cx + swT * 0.15, ny); c.lineTo(cx + swT * 0.4 + flap, ny + size * 0.16); c.lineTo(cx + swT * 0.15 + flap, ny + size * 0.17); c.lineTo(cx, ny); c.fill();
+  }
+
+  // 로봇 전사: 청록·주황 갑옷, 등에 추진기 (달리면 불꽃)
+  function drawRobotChar(K) {
+    const { c, p11, p12, cx, footY, size, shY, swT, hipY, phase, moving, arms, hc, hr, legLift, limb } = K;
+    const main = '#2a9d8f', accent = '#f4a261', metal = '#3d4451', line = '#1b2140';
+    const ol = Math.max(1.5, size * 0.012);
+    // 각진 다리
+    for (const [i, sx] of [[0, -1], [1, 1]]) {
+      const lift = legLift(i), hx = cx + sx * size * 0.085, ky = hipY + size * 0.2 - lift * 0.7;
+      limb([{ x: hx, y: hipY }, { x: hx, y: ky }, { x: hx, y: footY - lift - size * 0.04 }], size * 0.11 + ol * 2, line, 'butt');
+      limb([{ x: hx, y: hipY }, { x: hx, y: ky }], size * 0.11, metal, 'butt');
+      limb([{ x: hx, y: ky }, { x: hx, y: footY - lift - size * 0.04 }], size * 0.11, main, 'butt');
+      U.roundRect(c, hx - size * 0.07, ky - size * 0.03, size * 0.14, size * 0.06, size * 0.015); c.fillStyle = accent; c.fill();
+      U.roundRect(c, hx - size * 0.08, footY - lift - size * 0.06, size * 0.16, size * 0.06, size * 0.015); c.fillStyle = metal; c.fill();
+    }
+    // 어깨가 넓은 몸통
+    c.beginPath();
+    c.moveTo(p11.x - swT * 0.12, p11.y - size * 0.02); c.lineTo(p12.x + swT * 0.12, p12.y - size * 0.02);
+    c.lineTo(cx + swT * 0.4, hipY + size * 0.03); c.lineTo(cx - swT * 0.4, hipY + size * 0.03); c.closePath();
+    c.fillStyle = main; c.fill(); c.strokeStyle = line; c.lineWidth = ol * 2; c.stroke();
+    // 등 추진기 + 불꽃
+    const bw = swT * 0.55, bh = (hipY - shY) * 0.62, bx = cx - bw / 2, byy = shY + (hipY - shY) * 0.12;
+    U.roundRect(c, bx, byy, bw, bh, size * 0.02); c.fillStyle = metal; c.fill(); c.strokeStyle = line; c.lineWidth = ol; c.stroke();
+    c.fillStyle = 'rgba(255,255,255,0.25)';
+    for (let k = 0; k < 3; k++) c.fillRect(bx + bw * 0.2, byy + bh * (0.18 + k * 0.2), bw * 0.6, bh * 0.06);
+    for (const s of [-1, 1]) {
+      const nx = cx + s * bw * 0.28, ny = byy + bh;
+      U.roundRect(c, nx - size * 0.03, ny - size * 0.01, size * 0.06, size * 0.05, size * 0.01); c.fillStyle = '#20252f'; c.fill();
+      if (moving) {
+        const fl = size * (0.1 + 0.06 * Math.abs(Math.sin(phase * 3 + s)));
+        c.fillStyle = '#ffb703'; c.beginPath(); c.moveTo(nx - size * 0.028, ny + size * 0.04); c.lineTo(nx + size * 0.028, ny + size * 0.04); c.lineTo(nx, ny + size * 0.04 + fl); c.closePath(); c.fill();
+        c.fillStyle = '#fff3b0'; c.beginPath(); c.moveTo(nx - size * 0.013, ny + size * 0.04); c.lineTo(nx + size * 0.013, ny + size * 0.04); c.lineTo(nx, ny + size * 0.04 + fl * 0.55); c.closePath(); c.fill();
+      }
+    }
+    // 팔 + 네모 손 + 어깨 보호대
+    for (const a of arms) {
+      limb(a, size * 0.085 + ol * 2, line); limb(a, size * 0.085, metal);
+      const e = a[a.length - 1];
+      U.roundRect(c, e.x - size * 0.045, e.y - size * 0.045, size * 0.09, size * 0.09, size * 0.02); c.fillStyle = main; c.fill(); c.strokeStyle = line; c.lineWidth = ol; c.stroke();
+    }
+    for (const p of [p11, p12]) {
+      U.roundRect(c, p.x - size * 0.075, p.y - size * 0.06, size * 0.15, size * 0.1, size * 0.03); c.fillStyle = accent; c.fill(); c.strokeStyle = line; c.lineWidth = ol; c.stroke();
+    }
+    // 네모난 투구 + 안테나 하나
+    const R = hr * 1.1;
+    c.strokeStyle = line; c.lineWidth = size * 0.02; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(hc.x, hc.y - R); c.lineTo(hc.x, hc.y - R * 1.8); c.stroke();
+    U.circle(c, hc.x, hc.y - R * 1.85, size * 0.022, '#ff4d6d');
+    U.roundRect(c, hc.x - R, hc.y - R, R * 2, R * 1.9, R * 0.4); c.fillStyle = main; c.fill(); c.strokeStyle = line; c.lineWidth = ol * 2; c.stroke();
+    c.fillStyle = metal;
+    for (let k = 0; k < 3; k++) c.fillRect(hc.x - R * 0.5, hc.y - R * 0.3 + k * R * 0.3, R, R * 0.12);
+    c.fillStyle = accent;
+    U.roundRect(c, hc.x - R * 1.1, hc.y - R * 0.1, R * 0.25, R * 0.6, R * 0.1); c.fill();
+    U.roundRect(c, hc.x + R * 0.85, hc.y - R * 0.1, R * 0.25, R * 0.6, R * 0.1); c.fill();
+  }
+
+  const DRAW_CHAR = { shadow: drawShadowChar, cat: drawCatChar, robot: drawRobotChar };
+
   let sil = null, silG = null;
-  function drawSilhouette(g, W, H, cx, footY, size, phase, moving, hurt) {
+  function drawSilhouette(g, W, H, cx, footY, size, phase, moving, hurt, charId) {
     if (!sil || sil.width !== Math.ceil(W) || sil.height !== Math.ceil(H)) {
       sil = document.createElement('canvas'); sil.width = Math.ceil(W); sil.height = Math.ceil(H); silG = sil.getContext('2d');
     }
     const c = silG; c.clearRect(0, 0, sil.width, sil.height);
     const S = MA.input.state, L = S.landmarks;
-    const shY = footY - size * 0.8, swT = size * 0.26, hipY = shY + size * 0.36;
-    let P;
+    const shY = footY - size * 0.8, swT = size * 0.26;
+    let P = null;
     if (L && S.mode === 'camera') {
       // 카메라에 잡힌 자세를 어깨 기준으로 옮겨 그려요 (화면 거울 방향과 같게)
       const ar = MA.input.videoAspect(), X = (i) => (1 - L[i].x) * ar, Y = (i) => L[i].y;
       const sw = Math.max(0.08, Math.abs(X(11) - X(12)));
       const F = swT / sw, mx = (X(11) + X(12)) / 2, my = (Y(11) + Y(12)) / 2;
       P = (i) => ({ x: cx + (X(i) - mx) * F, y: Math.min(footY - size * 0.15, shY + (Y(i) - my) * F), ok: (L[i].visibility ?? 1) > 0.3 });
-    } else {
-      const sw = Math.sin(phase) * (moving ? 1 : 0.15);
-      const fake = {
-        0: [0, -0.15], 7: [-0.07, -0.14], 8: [0.07, -0.14], 11: [-0.13, 0], 12: [0.13, 0],
-        13: [-0.17, 0.15 - sw * 0.05], 14: [0.17, 0.15 + sw * 0.05],
-        15: [-0.15, 0.25 - sw * 0.17], 16: [0.15, 0.25 + sw * 0.17],
-      };
-      P = (i) => ({ x: cx + fake[i][0] * size, y: shY + fake[i][1] * size, ok: true });
     }
-    const p11 = P(11), p12 = P(12);
-    const limb = (pts, w, col) => {
-      c.strokeStyle = col; c.lineWidth = w; c.lineCap = 'round'; c.lineJoin = 'round';
-      c.beginPath(); c.moveTo(pts[0].x, pts[0].y); for (const p of pts.slice(1)) c.lineTo(p.x, p.y); c.stroke();
-    };
-    const shape = (col, grow) => {
-      const lw = size * 0.075 + grow;
-      // 다리 (달리는 동작)
-      for (const [i, sx] of [[0, -1], [1, 1]]) {
-        const lift = Math.max(0, Math.sin(phase + i * Math.PI)) * size * 0.13 * (moving ? 1 : 0);
-        const hx = cx + sx * size * 0.065;
-        limb([{ x: hx, y: hipY }, { x: hx + sx * size * 0.01, y: hipY + size * 0.2 - lift * 0.7 }, { x: hx, y: footY - lift }], size * 0.085 + grow, col);
-      }
-      // 몸통
-      c.fillStyle = col; c.strokeStyle = col; c.lineWidth = grow * 2 + 1; c.lineJoin = 'round';
-      c.beginPath();
-      c.moveTo(p11.x, p11.y); c.lineTo(p12.x, p12.y);
-      c.lineTo(cx + swT * 0.42, hipY + size * 0.03); c.lineTo(cx - swT * 0.42, hipY + size * 0.03); c.closePath();
-      c.fill(); if (grow) c.stroke();
-      // 목 + 머리
-      const e7 = P(7), e8 = P(8), n0 = P(0);
-      const hc = e7.ok && e8.ok ? { x: (e7.x + e8.x) / 2, y: (e7.y + e8.y) / 2 } : n0;
-      const hr = clamp(Math.hypot(e7.x - e8.x, e7.y - e8.y) * 0.62, swT * 0.3, swT * 0.48);
-      limb([{ x: (p11.x + p12.x) / 2, y: (p11.y + p12.y) / 2 }, hc], size * 0.08 + grow, col);
-      c.beginPath(); c.arc(hc.x, hc.y, hr + grow, 0, Math.PI * 2); c.fill();
-      // 팔
-      for (const [s, e, w] of [[11, 13, 15], [12, 14, 16]]) {
-        const A = P(s), B = P(e), C = P(w);
-        if (B.ok) limb(C.ok ? [A, B, C] : [A, B], lw, col);
-        else limb([A, { x: A.x + (s === 11 ? -1 : 1) * size * 0.03, y: A.y + size * 0.3 }], lw, col);
-      }
-    };
-    shape('#ffffff', size * 0.012);
-    shape(hurt ? '#e63946' : '#1b2140', 0);
-    g.globalAlpha = 0.62; g.drawImage(sil, 0, 0, W, H); g.globalAlpha = 1;
+    (DRAW_CHAR[charId] || drawShadowChar)(buildK(c, cx, footY, size, phase, moving, P));
+    if (hurt) {   // 부딪히면 빨갛게
+      c.globalCompositeOperation = 'source-atop'; c.fillStyle = 'rgba(230,57,70,0.6)'; c.fillRect(0, 0, sil.width, sil.height);
+      c.globalCompositeOperation = 'source-over';
+    }
+    // 그림자는 반투명, 캐릭터는 살짝만 투명하게 (뒤 장애물이 조금 보이게)
+    g.globalAlpha = charId === 'cat' || charId === 'robot' ? 0.88 : 0.62;
+    g.drawImage(sil, 0, 0, W, H); g.globalAlpha = 1;
   }
 
-  MA.engine.registerGame({
+  // 캐릭터 고르기 화면에서 쓰는 그림
+  for (const ch of CHARACTERS) {
+    ch.drawIcon = (g, x, y, s, t) => DRAW_CHAR[ch.id](buildK(g, x, y + s * 0.62, s * 1.05, t * 8, true, null));
+  }
+
+  const RUN_GAME = {
     id: 'running',
     title: '사계절 달리기',
     desc: '달리면서 피하고 동전 먹기!',
@@ -232,6 +369,7 @@
     color: '#ffb703',
     previewScale: 2,
     previewScaleTouch: 2 / 3,   // 휴대폰에서는 1/3 크기로
+    characters: CHARACTERS,     // 시작 전에 캐릭터 고르기 화면이 나와요 (main.js)
     drawIcon(g, x, y, s, t) {
       const hz = y - s * 0.05;
       g.save();
@@ -508,7 +646,7 @@
           // 내 실루엣 (뒤에서 본 내 모습)
           const meX = W / 2 + (st.lat - camLat) * (D / PZ), footY = hz + CAM_H * (D / PZ);
           const blink = st.inv > 0 && Math.floor(st.inv * 10) % 2 === 0;
-          if (!blink) drawSilhouette(g, W, H, meX, footY, 1.55 * (D / PZ) * 0.62, st.phase, st.v > 0.3, st.hitFlash > 0);
+          if (!blink) drawSilhouette(g, W, H, meX, footY, 1.55 * (D / PZ) * 0.62, st.phase, st.v > 0.3, st.hitFlash > 0, RUN_GAME.selected || 'shadow');
           for (const it of items) if (it.z < PZ) drawItem(it);
 
           // 날씨 알갱이
@@ -579,5 +717,6 @@
         },
       };
     },
-  });
+  };
+  MA.engine.registerGame(RUN_GAME);
 })();
