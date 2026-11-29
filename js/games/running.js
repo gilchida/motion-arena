@@ -24,6 +24,12 @@
     if (e.code !== keyIn.last) keyIn.taps++;
     keyIn.last = e.code;
   });
+  // 터치: 화면을 톡톡 두드리면 달리고, 누른 채 좌우로 움직이면 피해요 (카메라 없을 때)
+  const touchIn = { down: false, x: 0 };
+  window.addEventListener('pointerdown', (e) => { if (e.target.tagName === 'CANVAS') { keyIn.taps++; touchIn.down = true; touchIn.x = e.clientX; } });
+  window.addEventListener('pointermove', (e) => { if (touchIn.down) touchIn.x = e.clientX; });
+  window.addEventListener('pointerup', () => { touchIn.down = false; });
+  window.addEventListener('pointercancel', () => { touchIn.down = false; });
 
   // ───── 계절 = 단계 ─────
   const SEASONS = [
@@ -168,7 +174,7 @@
     let P;
     if (L && S.mode === 'camera') {
       // 카메라에 잡힌 자세를 어깨 기준으로 옮겨 그려요 (화면 거울 방향과 같게)
-      const X = (i) => (1 - L[i].x) * (4 / 3), Y = (i) => L[i].y;
+      const ar = MA.input.videoAspect(), X = (i) => (1 - L[i].x) * ar, Y = (i) => L[i].y;
       const sw = Math.max(0.08, Math.abs(X(11) - X(12)));
       const F = swT / sw, mx = (X(11) + X(12)) / 2, my = (Y(11) + Y(12)) / 2;
       P = (i) => ({ x: cx + (X(i) - mx) * F, y: Math.min(footY - size * 0.15, shY + (Y(i) - my) * F), ok: (L[i].visibility ?? 1) > 0.3 });
@@ -277,6 +283,7 @@
       function readInput(dt) {
         const S = MA.input.state, L = S.hands.left, R = S.hands.right, h = S.head, H = E.H, W = E.W;
         const dts = Math.max(dt, 1 / 120);
+        if (S.mode !== 'camera' && touchIn.down) h.x = clamp(touchIn.x, W * 0.25, W * 0.75); // 터치로 피하기
         if (h.visible) {
           if (st.prevHeadY == null) st.prevHeadY = h.y;
           st.headVy = lerp(st.headVy, (h.y - st.prevHeadY) / dts, 0.5);
@@ -566,7 +573,7 @@
             text(g, '팔을 앞뒤로 힘차게 흔들어요!', W / 2, H * 0.27, Math.min(W * 0.05, 42), '#ffd166', { stroke: '#1b2140', strokeWidth: 9 });
           }
           if (MA.input.state.mode === 'mouse') {
-            text(g, 'F/J 번갈아(또는 스페이스 연타) = 달리기  ·  ←/→ = 피하기', W / 2, MA.input.state.status ? H - 90 : H - 22, 18, '#fff', { stroke: '#1b2140', strokeWidth: 5 });
+            text(g, E.touch ? '화면을 톡톡 두드리면 달리기 · 누른 채 좌우로 = 피하기' : 'F/J 번갈아(또는 스페이스 연타) = 달리기  ·  ←/→ = 피하기', W / 2, MA.input.state.status ? H - 90 : H - 22, 18, '#fff', { stroke: '#1b2140', strokeWidth: 5 });
           }
         },
       };

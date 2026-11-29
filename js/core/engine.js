@@ -18,12 +18,29 @@ MA.engine = (() => {
   };
   E.addShake = (a) => { E.shake = Math.max(E.shake, a); };
 
+  E.touch = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
+
   function resize() {
-    E.dpr = Math.min(2, window.devicePixelRatio || 1);
-    E.W = window.innerWidth; E.H = window.innerHeight;
+    // 휴대폰은 화면이 촘촘해서 해상도를 조금 낮춰야 동작 인식이 버벅이지 않아요
+    E.dpr = Math.min(E.touch ? 1.5 : 2, window.devicePixelRatio || 1);
+    const vv = window.visualViewport;
+    E.W = Math.round(vv ? vv.width : window.innerWidth); E.H = Math.round(vv ? vv.height : window.innerHeight);
     canvas.width = Math.round(E.W * E.dpr); canvas.height = Math.round(E.H * E.dpr);
+    // 주소창이 생겼다 사라지는 휴대폰에서도 터치 좌표가 맞도록 화면 크기를 px로 고정
+    canvas.style.width = E.W + 'px'; canvas.style.height = E.H + 'px';
     MA.input.setSize(E.W, E.H);
   }
+
+  // 휴대폰: 시작할 때 전체 화면 + 가로 화면으로 (안 되는 기기는 그냥 넘어가요)
+  E.goFullscreen = () => {
+    if (!E.touch) return;
+    const el = document.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    try {
+      const p = req && req.call(el, { navigationUI: 'hide' });
+      Promise.resolve(p).then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape')).catch(() => {});
+    } catch (e) { /* 지원 안 함 */ }
+  };
 
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000 || 0);
@@ -52,7 +69,10 @@ MA.engine = (() => {
     const S = MA.input.state;
     if (E.showPreview && E.scene && E.scene.preview !== false) {
       const k = E.scene.previewScale || 1;   // 게임마다 미리보기 크기를 키울 수 있어요
-      const w = Math.min(176 * k, E.W * 0.22 * k, (E.H * 0.4) / 0.75), h = w * 0.75;
+      const ar = MA.input.videoAspect();
+      let w = Math.min(176 * k, E.W * 0.22 * k), h = w / ar;
+      const maxH = E.H * (E.H < 500 ? 0.3 : 0.4);   // 휴대폰 가로 화면은 낮아서 조금 더 작게
+      if (h > maxH) { h = maxH; w = h * ar; }
       MA.input.drawPreview(g, E.W - w - 16, E.H - h - 16, w, h);
     }
     if (S.status) {
@@ -69,6 +89,9 @@ MA.engine = (() => {
     canvas = c; g = c.getContext('2d');
     resize();
     window.addEventListener('resize', resize);
+    window.addEventListener('orientationchange', () => setTimeout(resize, 300));
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', resize);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) MA.audio.resume(); });
     c.addEventListener('pointermove', (e) => { E.mouse.x = e.clientX; E.mouse.y = e.clientY; MA.input.onMouse(e.clientX, e.clientY); });
     c.addEventListener('pointerdown', (e) => {
       E.mouse.x = e.clientX; E.mouse.y = e.clientY; E.mouse.clicked = true;

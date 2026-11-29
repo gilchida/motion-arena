@@ -10,15 +10,21 @@ MA.input = (() => {
   const LOST_MS = 350;        // 이 시간 동안 안 보이면 손이 사라진 것으로 처리
   const { lerp, clamp } = MA.util;
 
-  const mkHand = () => ({ x: 0, y: 0, vx: 0, vy: 0, speed: 0, angle: -Math.PI / 2, visible: false, lastSeen: -1e9 });
+  const HAND_MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+
+  // open: 손을 폈으면 true, 주먹이면 false, 모르면 null (setHands(true) 일 때만 계산)
+  const mkHand = () => ({ x: 0, y: 0, vx: 0, vy: 0, speed: 0, angle: -Math.PI / 2, visible: false, lastSeen: -1e9, open: null, shapeSeen: -1e9 });
   const S = {
     mode: 'idle', // idle | loading | camera | mouse
+    handModel: 'off', // off | loading | hand(손가락 인식) | pose(자세로 어림)
     status: '',
     hands: { left: mkHand(), right: mkHand() },
     head: { x: 0, y: 0, r: 60, visible: false, lastSeen: -1e9 },
     landmarks: null, video: null, W: 1, H: 1,
   };
   let landmarker = null, lastVideoTime = -1;
+  let detectErrors = 0, cpuRetry = false, recreateCpu = () => {};
+  let visionMod = null, filesRes = null, handLm = null, handsWanted = false, handsLoading = false, handsFailed = false, lastHandTime = -1;
   const mouse = { x: 0, y: 0, has: false };
   const keys = {};
 
@@ -36,14 +42,27 @@ MA.input = (() => {
     if (S.mode === 'loading' || S.mode === 'camera') return;
     S.mode = 'loading';
     try {
+      // 휴대폰 브라우저는 https 주소(또는 localhost)에서만 카메라를 열어 줘요
+      if (!window.isSecureContext) throw Object.assign(new Error('insecure'), { name: 'InsecureContext' });
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('no-camera-api');
       S.status = '카메라 켜는 중… 브라우저에서 "허용"을 눌러 주세요';
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' }, audio: false,
-      });
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' }, audio: false,
+        });
+      } catch (e) {
+        if (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) throw e;
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); // 조건을 못 맞추는 기기
+      }
       const v = document.createElement('video');
-      v.playsInline = true; v.muted = true; v.srcObject = stream;
+      // 아이폰(사파리)은 video가 화면(DOM)에 붙어 있고 playsinline 이어야 영상이 계속 들어와요
+      v.setAttribute('playsinline', ''); v.setAttribute('muted', ''); v.setAttribute('autoplay', '');
+      v.playsInline = true; v.muted = true; v.autoplay = true; v.srcObject = stream;
+      Object.assign(v.style, { position: 'fixed', left: '0', top: '0', width: '2px', height: '2px', opacity: '0', pointerEvents: 'none', zIndex: '-1' });
+      document.body.appendChild(v);
       await v.play();
+      if (!v.videoWidth) await new Promise((r) => { v.onloadedmetadata = r; setTimeout(r, 1500); });
       S.video = v;
       S.status = '동작 인식 준비 중… (처음엔 조금 걸려요)';
       // 1순위: 프로젝트 안 vendor/ 폴더 (학교망 등 CDN 차단 대비), 2순위: 인터넷 CDN
@@ -66,16 +85,78 @@ MA.input = (() => {
       });
       try { landmarker = await vision.PoseLandmarker.createFromOptions(files, opts('GPU')); }
       catch (e) { landmarker = await vision.PoseLandmarker.createFromOptions(files, opts('CPU')); }
+      visionMod = vision; filesRes = files;
+      recreateCpu = async () => {
+        try { const lm = await vision.PoseLandmarker.createFromOptions(files, opts('CPU')); landmarker = lm; lastVideoTime = -1; }
+        catch (e) { console.warn('[input] CPU fallback failed', e); }
+      };
       S.mode = 'camera';
       S.status = '';
+      if (handsWanted) loadHands();
     } catch (err) {
       console.warn('[input] camera unavailable:', err);
       S.mode = 'mouse';
-      S.status = err && err.name === 'NotAllowedError'
-        ? '카메라 권한이 거부됐어요 · 마우스와 ←/→ 키로 놀 수 있어요'
-        : '카메라를 쓸 수 없어요 · 마우스와 ←/→ 키로 놀 수 있어요';
-      setTimeout(() => { if (S.mode === 'mouse') S.status = ''; }, 6000);
+      const name = err && err.name;
+      S.status = name === 'InsecureContext'
+        ? '카메라는 https:// 주소에서만 켜져요 (휴대폰은 https 주소로 열어 주세요)'
+        : name === 'NotAllowedError'
+          ? '카메라 권한이 거부됐어요 · 브라우저 설정에서 카메라를 허용해 주세요'
+          : '카메라를 쓸 수 없어요 · 터치·마우스·키보드로 놀 수 있어요';
+      setTimeout(() => { if (S.mode === 'mouse') S.status = ''; }, name === 'InsecureContext' ? 12000 : 6000);
     }
+  }
+
+  // 손가락 인식 모델 (주먹/편 손 구분용) — 필요한 게임에서만 켜요
+  async function loadHands() {
+    if (handLm || handsLoading || handsFailed || !visionMod) return;
+    handsLoading = true; S.handModel = 'loading';
+    let model = HAND_MODEL;
+    try {
+      if (location.protocol !== 'file:') {
+        const local = new URL('vendor/mediapipe/hand_landmarker.task', location.href).href;
+        const r = await fetch(local, { method: 'HEAD' });
+        if (r.ok) model = local;
+      }
+    } catch (e) { /* 로컬 파일 없으면 인터넷에서 */ }
+    const opts = (delegate) => ({
+      baseOptions: { modelAssetPath: model, delegate }, runningMode: 'VIDEO', numHands: 2,
+      minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5,
+    });
+    try { handLm = await visionMod.HandLandmarker.createFromOptions(filesRes, opts('GPU')); }
+    catch (e) {
+      try { handLm = await visionMod.HandLandmarker.createFromOptions(filesRes, opts('CPU')); }
+      catch (e2) { console.warn('[input] hand model unavailable, using pose estimate:', e2); handsFailed = true; }
+    }
+    handsLoading = false;
+    S.handModel = handLm ? 'hand' : 'pose';
+  }
+  function setHands(on) {
+    handsWanted = on;
+    if (on && S.mode === 'camera') loadHands();
+    if (!on) for (const h of [S.hands.left, S.hands.right]) h.open = null;
+  }
+
+  function detectHandShapes(now, L) {
+    if (S.video.currentTime === lastHandTime) return;
+    lastHandTime = S.video.currentTime;
+    let res = null;
+    try { res = handLm.detectForVideo(S.video, now); } catch (e) { res = null; }
+    const list = (res && res.landmarks) || [];
+    for (const hl of list) {
+      // 자세 모델의 손목과 가까운 쪽으로 왼손/오른손을 정해요
+      let side;
+      if (L) {
+        const d = (p) => Math.hypot(hl[0].x - p.x, hl[0].y - p.y);
+        side = d(L[15]) < d(L[16]) ? 'left' : 'right';
+      } else side = 1 - hl[0].x < 0.5 ? 'left' : 'right';
+      const dd = (a, b) => Math.hypot(hl[a].x - hl[b].x, hl[a].y - hl[b].y);
+      let ext = 0;
+      for (const [pip, tip] of [[6, 8], [10, 12], [14, 16], [18, 20]]) if (dd(0, tip) > dd(0, pip) * 1.12) ext++;
+      const h = S.hands[side];
+      h.open = ext >= 3 ? true : ext <= 1 ? false : h.open;
+      h.shapeSeen = now;
+    }
+    for (const h of [S.hands.left, S.hands.right]) if (now - h.shapeSeen > 500) h.open = null;
   }
 
   function feedHand(h, p, angle, now) {
@@ -98,7 +179,12 @@ MA.input = (() => {
     if (S.mode === 'camera' && landmarker && S.video && S.video.readyState >= 2 && S.video.currentTime !== lastVideoTime) {
       lastVideoTime = S.video.currentTime;
       let res = null;
-      try { res = landmarker.detectForVideo(S.video, now); } catch (e) { res = null; }
+      try { res = landmarker.detectForVideo(S.video, now); detectErrors = 0; }
+      catch (e) {
+        res = null;
+        // 일부 휴대폰은 GPU 모드가 켜지긴 하는데 계속 실패해요 → CPU 모드로 다시 만들어요
+        if (++detectErrors === 20 && !cpuRetry) { cpuRetry = true; recreateCpu(); }
+      }
       const L = res && res.landmarks && res.landmarks[0];
       S.landmarks = L || null;
       if (L) {
@@ -109,7 +195,17 @@ MA.input = (() => {
           const mx = (P.x + I.x) / 2, my = (P.y + I.y) / 2;
           const palm = { x: lerp(W.x, mx, 0.85), y: lerp(W.y, my, 0.85) };   // 손바닥 중심
           feedHand(S.hands[side], palm, Math.atan2(my - W.y, mx - W.x), now);
+          // 손가락 모델이 없을 때: 손목→검지 길이 / 손목→팔꿈치 길이로 주먹·편 손을 어림해요
+          if (handsWanted && !handLm) {
+            const El = map(L[side === 'left' ? 13 : 14]);
+            const r = Math.hypot(I.x - W.x, I.y - W.y) / Math.max(1, Math.hypot(El.x - W.x, El.y - W.y));
+            const h = S.hands[side];
+            h.open = r > 0.5 ? true : r < 0.38 ? false : h.open;
+            h.shapeSeen = now;
+          }
         }
+        if (handsWanted && handLm) detectHandShapes(now, L);
+        else if (handsWanted && !handsLoading && !handsFailed) loadHands();
         if ((L[0].visibility ?? 1) > 0.4) {
           const n = map(L[0]), e1 = map(L[7]), e2 = map(L[8]);
           const hd = S.head;
@@ -155,7 +251,8 @@ MA.input = (() => {
         text(g, '몸이 안 보여요', x + w / 2, y + h - 16, 15, '#fff', { stroke: '#000', strokeWidth: 3 });
       }
     } else {
-      const label = S.mode === 'mouse' ? '마우스 모드' : S.mode === 'loading' ? '준비 중…' : '카메라 꺼짐';
+      const touch = window.matchMedia && matchMedia('(pointer: coarse)').matches;
+      const label = S.mode === 'mouse' ? (touch ? '터치 모드' : '마우스 모드') : S.mode === 'loading' ? '준비 중…' : '카메라 꺼짐';
       text(g, label, x + w / 2, y + h / 2, 17, '#c9d4f0');
     }
     g.restore();
@@ -164,7 +261,9 @@ MA.input = (() => {
   }
 
   return {
-    state: S, start, update, setSize, drawPreview,
+    state: S, start, update, setSize, drawPreview, setHands,
+    // 카메라 영상의 가로÷세로 (휴대폰을 세우면 세로 영상이 와요)
+    videoAspect() { const v = S.video; return v && v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 4 / 3; },
     onMouse(x, y) { mouse.x = x; mouse.y = y; mouse.has = true; },
     onKey(code, down) { keys[code] = down; },
     forceMouse() { S.mode = 'mouse'; },

@@ -26,7 +26,7 @@
       this.t = 0;
       this.btn = new HoverButton({
         label: '시작하기', sub: '눌러서 카메라 켜기', color: '#ff6b6b', size: 44, dwell: 1.0,
-        onSelect: () => { MA.audio.init(); MA.input.start(); E.go(MenuScene); },
+        onSelect: () => { E.goFullscreen(); MA.audio.init(); MA.input.start(); E.go(MenuScene); },
       });
     },
     update(dt) {
@@ -64,10 +64,12 @@
         const cw = Math.min(420, W - 48), ch = Math.min((H * 0.62 - 24 * (n - 1)) / n, cw * 0.8);
         this.cards.forEach((c, i) => { c.w = cw; c.h = ch; c.x = W / 2 - cw / 2; c.y = H * 0.24 + i * (ch + 24); });
       } else {
-        const gap = 40, cw = Math.min(400, (W - 80 - gap * (n - 1)) / n), ch = Math.min(cw * 1.05, H * 0.6);
+        const gap = W < 900 ? 16 : 40, cw = Math.min(400, (W - 80 - gap * (n - 1)) / n), ch = Math.min(cw * 1.05, H * 0.6);
         const total = n * cw + (n - 1) * gap;
         this.cards.forEach((c, i) => { c.w = cw; c.h = ch; c.x = W / 2 - total / 2 + i * (cw + gap); c.y = H * 0.27; });
       }
+      // 카드가 작아지면(휴대폰·게임이 많을 때) 글자도 같이 줄여요
+      this.cards.forEach((c) => { c.size = Math.min(46, c.w * 0.17, c.h * 0.17); });
     },
     update(dt) {
       this.t += dt;
@@ -94,6 +96,7 @@
   function GameScene(game) {
     return {
       previewScale: game.previewScale || 1,
+      exit() { if (this.inst && this.inst.exit) this.inst.exit(); },
       enter() {
         this.inst = game.create(E);
         this.count = 3;
